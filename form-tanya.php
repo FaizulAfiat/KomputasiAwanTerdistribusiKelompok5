@@ -1,6 +1,8 @@
 <?php
-// Pastikan path ini sesuai dengan struktur folder Anda (identity.php ada di luar folder app)
-require_once __DIR__ . '/../identity.php';
+require_once __DIR__ . '/services/qna_service.php';
+$ctx = qna_bootstrap();
+$csrfToken = $ctx['csrf_token'];
+$formFlash = qna_consume_flash('qna_form_flash');
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -58,6 +60,12 @@ require_once __DIR__ . '/../identity.php';
             <div class="flex flex-col w-full">
                 <div class="w-full max-w-2xl mx-auto py-4 md:py-8">
                     
+                    <?php if (is_array($formFlash) && !empty($formFlash['message'])): ?>
+                    <div class="relative mb-6 p-4 rounded-xl bg-[#FFDAD6] text-[#93000A] border-[1.5px] border-on-surface shadow-[3px_3px_0px_#1c1b1b]" role="alert">
+                        <?= htmlspecialchars((string)$formFlash['message'], ENT_QUOTES, 'UTF-8') ?>
+                    </div>
+                    <?php endif; ?>
+
                     <div class="relative mb-6 p-4 rounded-xl bg-[#DDECCF] text-[#244822] border-[1.5px] border-on-surface shadow-[3px_3px_0px_#1c1b1b] flex items-start justify-between gap-3 transition-all duration-300" id="toastSuccess">
                         <div class="flex items-start gap-3">
                             <div class="w-7 h-7 rounded-full bg-[#244822] text-[#DDECCF] flex items-center justify-center shrink-0 text-sm font-bold shadow-[1px_1px_0px_#1c1b1b]">✓</div>
@@ -89,6 +97,7 @@ require_once __DIR__ . '/../identity.php';
 
                         <!-- FORM ACTION DIUBAH KE proses_tanya.php, METHOD POST -->
                         <form class="space-y-6" id="askQuestionForm" action="proses_tanya.php" method="POST">
+                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
                             
                             <div class="space-y-1.5">
                                 <div class="flex items-center justify-between">
@@ -97,7 +106,7 @@ require_once __DIR__ . '/../identity.php';
                                     </label>
                                     <span class="font-label-sm text-label-sm text-on-surface-variant">Wajib diisi</span>
                                 </div>
-                                <input class="w-full bg-surface-container-lowest text-on-surface font-body-md text-body-md px-4 py-3 rounded-xl border-[1.5px] border-on-surface placeholder:text-outline/70 focus:outline-none focus:ring-0 focus:shadow-[2px_2px_0px_#1c1b1b] focus:border-on-surface transition-all" id="senderName" name="nama" placeholder="Contoh: Budi Santoso atau 'Anonim'" required type="text"/>
+                                <input class="w-full bg-surface-container-lowest text-on-surface font-body-md text-body-md px-4 py-3 rounded-xl border-[1.5px] border-on-surface placeholder:text-outline/70 focus:outline-none focus:ring-0 focus:shadow-[2px_2px_0px_#1c1b1b] focus:border-on-surface transition-all" id="senderName" name="nama" maxlength="100" placeholder="Contoh: Budi Santoso atau 'Anonim'" required type="text"/>
                             </div>
 
                             <div class="space-y-1.5">
@@ -106,7 +115,8 @@ require_once __DIR__ . '/../identity.php';
                                         Email Kamu <span class="font-label-sm text-label-sm text-on-surface-variant font-normal">(Opsional)</span>
                                     </label>
                                 </div>
-                                <input class="w-full bg-surface-container-lowest text-on-surface font-body-md text-body-md px-4 py-3 rounded-xl border-[1.5px] border-on-surface placeholder:text-outline/70 focus:outline-none focus:ring-0 focus:shadow-[2px_2px_0px_#1c1b1b] focus:border-on-surface transition-all" id="senderEmail" name="email" placeholder="nama@domain.com" type="email"/>
+                                <input class="w-full bg-surface-container-lowest text-on-surface font-body-md text-body-md px-4 py-3 rounded-xl border-[1.5px] border-on-surface placeholder:text-outline/70 focus:outline-none focus:ring-0 focus:shadow-[2px_2px_0px_#1c1b1b] focus:border-on-surface transition-all" id="senderEmail" name="email" maxlength="254" placeholder="nama@domain.com" type="email"/>
+                                <p class="font-body-sm text-body-sm text-on-surface-variant">Email disimpan untuk tindak lanjut dan tidak ditampilkan pada daftar publik.</p>
                             </div>
 
                             <div class="space-y-2">

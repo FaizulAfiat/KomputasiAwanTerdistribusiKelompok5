@@ -1,140 +1,46 @@
 <?php
-session_start();
+require_once __DIR__ . '/services/qna_service.php';
 
-require_once __DIR__ . '/../identity.php';
-require_once __DIR__ . '/lib/db.php';
+$ctx = qna_bootstrap();
+$csrfToken = $ctx['csrf_token'];
 
 function e($value): string {
-    return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    return qna_e($value);
 }
 
 function pageUrl(int $page, string $sort = 'terbaru', string $search = ''): string {
-    $params = ['halaman' => $page, 'urut' => $sort];
-    if ($search !== '') {
-        $params['cari'] = $search;
-    }
-    return '?' . http_build_query($params);
+    return qna_build_list_url('', $page, $sort, $search);
 }
 
 function formatTanggal($value): string {
-    if (!$value) return 'Waktu tidak tersedia';
-    try {
-        return (new DateTime((string)$value))->format('d M Y · H:i');
-    } catch (Throwable $e) {
-        return (string)$value;
-    }
-}
-
-if (empty($_SESSION['qna_csrf'])) {
-    $_SESSION['qna_csrf'] = bin2hex(random_bytes(32));
-}
-
-if (!isset($_SESSION['qna_voted']) || !is_array($_SESSION['qna_voted'])) {
-    $_SESSION['qna_voted'] = [];
+    return qna_format_tanggal($value);
 }
 
 $perHalaman = 5;
-$halaman = filter_input(INPUT_GET, 'halaman', FILTER_VALIDATE_INT);
-$halaman = (!$halaman || $halaman < 1) ? 1 : $halaman;
-$sort = (($_GET['urut'] ?? 'terbaru') === 'upvote') ? 'upvote' : 'terbaru';
-$cari = trim((string)($_GET['cari'] ?? ''));
+$halamanParam = filter_input(INPUT_GET, 'halaman', FILTER_VALIDATE_INT);
+$halamanParam = (!$halamanParam || $halamanParam < 1) ? 1 : (int)$halamanParam;
+$sortParam = (($_GET['urut'] ?? 'terbaru') === 'upvote') ? 'upvote' : 'terbaru';
+$cariParam = trim((string)($_GET['cari'] ?? ''));
 
-$error = false;
-$pesan = (string)($_SESSION['qna_flash'] ?? '');
-$jenisPesan = (string)($_SESSION['qna_flash_type'] ?? 'success');
-unset($_SESSION['qna_flash'], $_SESSION['qna_flash_type']);
+qna_handle_upvote($ctx, pageUrl($halamanParam, $sortParam, $cariParam), 'qna_flash_v2');
 
-$pertanyaan = [];
-$totalData = 0;
-$totalUpvote = 0;
-$totalHalaman = 1;
-
-try {
-    $pdo = db();
-
-    // Tangani upvote. Pembatasan di sini menggunakan session browser.
-    if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['aksi'] ?? '') === 'upvote') {
-        $token = (string)($_POST['csrf_token'] ?? '');
-        $idPertanyaan = filter_var($_POST['id_pertanyaan'] ?? null, FILTER_VALIDATE_INT);
-        if (!hash_equals($_SESSION['qna_csrf'], $token)) {
-            $_SESSION['qna_flash'] = 'Permintaan tidak valid. Muat ulang halaman lalu coba lagi.';
-            $_SESSION['qna_flash_type'] = 'error';
-        } elseif (!$idPertanyaan || $idPertanyaan < 1) {
-            $_SESSION['qna_flash'] = 'Pertanyaan tidak valid.';
-            $_SESSION['qna_flash_type'] = 'error';
-        } elseif (in_array($idPertanyaan, $_SESSION['qna_voted'], true)) {
-            $_SESSION['qna_flash'] = 'Kamu sudah memberikan upvote untuk pertanyaan ini dari sesi browser ini.';
-
-            $_SESSION['qna_flash_type'] = 'error';
-
-        } else {
-            $voteStmt = $pdo->prepare(
-                'UPDATE pertanyaan
-                 SET upvote = COALESCE(upvote, 0) + 1
-                 WHERE id = :id AND disembunyikan = FALSE'
-            );
-            $voteStmt->execute(['id' => $idPertanyaan]);
-
-            if ($voteStmt->rowCount() > 0) {
-                $_SESSION['qna_voted'][] = $idPertanyaan;
-                $_SESSION['qna_flash'] = 'Upvote berhasil ditambahkan. Terima kasih sudah mendukung pertanyaan ini!';
-                $_SESSION['qna_flash_type'] = 'success';
-            } else {
-                $_SESSION['qna_flash'] = 'Pertanyaan tidak ditemukan atau sudah tidak tersedia.';
-                $_SESSION['qna_flash_type'] = 'error';
-            }
-        }
-
-        $target = pageUrl($halaman, $sort, $cari);
-        header('Location: ' . $target);
-        exit;
-    }
-
-    $where = 'WHERE p.disembunyikan = FALSE';
-    $params = [];
-
-    if ($cari !== '') {
-        $where .= ' AND (p.isi ILIKE :cari_isi OR p.nama ILIKE :cari_nama)';
-        $params['cari_isi'] = '%' . $cari . '%';
-        $params['cari_nama'] = '%' . $cari . '%';
-    }
-
-    $countStmt = $pdo->prepare("SELECT COUNT(*) FROM pertanyaan p $where");
-    $countStmt->execute($params);
-    $totalData = (int)$countStmt->fetchColumn();
-
-    $sumStmt = $pdo->prepare("SELECT COALESCE(SUM(p.upvote), 0) FROM pertanyaan p $where");
-    $sumStmt->execute($params);
-    $totalUpvote = (int)$sumStmt->fetchColumn();
-
-    $totalHalaman = max(1, (int)ceil($totalData / $perHalaman));
-    $halaman = min($halaman, $totalHalaman);
-    $offset = ($halaman - 1) * $perHalaman;
-    $orderBy = $sort === 'upvote'
-        ? 'p.upvote DESC, p.created_at DESC, p.id DESC'
-        : 'p.created_at DESC, p.id DESC';
-
-    $sql = "SELECT p.id, p.route_id, p.nama, p.isi, p.upvote, p.created_at,
-                   a.nama AS nama_server
-            FROM pertanyaan p
-            JOIN anggota a ON a.route_id = p.route_id
-            $where
-            ORDER BY $orderBy
-            LIMIT :batas OFFSET :offset";
-
-    $stmt = $pdo->prepare($sql);
-    foreach ($params as $key => $value) {
-        $stmt->bindValue(':' . $key, $value, PDO::PARAM_STR);
-    }
-
-    $stmt->bindValue(':batas', $perHalaman, PDO::PARAM_INT);
-    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
-    $stmt->execute();
-    $pertanyaan = $stmt->fetchAll(PDO::FETCH_ASSOC);
-} catch (Throwable $exception) {
-    error_log('Daftar pertanyaan: ' . $exception->getMessage());
-    $error = true;
+$pesan = '';
+$jenisPesan = 'success';
+$flash = qna_consume_flash('qna_flash_v2');
+if ($flash) {
+    $pesan = $flash['message'];
+    $jenisPesan = $flash['type'];
 }
+
+$list = qna_list_questions($ctx, $_GET, $perHalaman);
+$error = $list['error'];
+$pertanyaan = $list['items'];
+$totalData = $list['total_data'];
+$totalUpvote = $list['total_upvote'];
+$totalHalaman = $list['total_halaman'];
+$halaman = $list['halaman'];
+$sort = $list['sort'];
+$cari = $list['cari'];
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -235,6 +141,7 @@ try {
         .meta-separator{color:#c0b7a9}.question-author{color:#625a51;font-weight:600}
         .status-badge{display:inline-flex;align-items:center;flex-shrink:0;gap:6px;padding:5px 10px;border:1px solid var(--ink);border-radius:99px;font-size:10px;font-weight:700}
         .status-pending{background:var(--yellow);color:#75551e}
+        .status-answered{background:var(--sage);color:#244822}
         .question-card-content{margin-top:14px}
         .question-card-content h3{max-width:950px;margin:0;font-family:"Playfair Display",Georgia,serif;font-size:clamp(19px,2.2vw,25px);font-weight:500;line-height:1.45;letter-spacing:-.25px;overflow-wrap:anywhere;white-space:pre-wrap}
         .question-card-bottom{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:13px;margin-top:19px;padding-top:14px;border-top:1px solid #eee8dd}
@@ -384,8 +291,8 @@ try {
                 <div class="filter-bottom">
                     <span class="filter-label">URUTKAN PERTANYAAN</span>
                     <div class="filter-pills">
-                        <a class="filter-pill <?= $sort === 'terbaru' ? 'selected' : '' ?>" href="<?= e(pageUrl(1, 'terbaru', $cari)) ?>">Terbaru</a>
-                        <a class="filter-pill <?= $sort === 'upvote' ? 'selected' : '' ?>" href="<?= e(pageUrl(1, 'upvote', $cari)) ?>">↑ Paling Banyak Didukung</a>
+                        <a class="filter-pill <?= $sort === 'terbaru' ? 'selected' : '' ?>" href="<?= e(pageUrl(1, 'terbaru', $cari)) ?>" aria-label="Urutkan pertanyaan terbaru">Terbaru</a>
+                        <a class="filter-pill <?= $sort === 'upvote' ? 'selected' : '' ?>" href="<?= e(pageUrl(1, 'upvote', $cari)) ?>" aria-label="Urutkan pertanyaan paling banyak didukung">↑ Paling Banyak Didukung</a>
                     </div>
                 </div>
             </div>
@@ -413,23 +320,28 @@ try {
                                     <span class="meta-separator">•</span>
                                     <time datetime="<?= e($item['created_at']) ?>"><?= e(formatTanggal($item['created_at'])) ?></time>
                                 </div>
-                                <span class="status-badge status-pending"><span class="status-dot"></span> Menunggu Jawaban</span>
+                                <?php $jumlahJawaban = (int)($item['jumlah_jawaban'] ?? 0); ?>
+                                <?php if ($jumlahJawaban > 0): ?>
+                                    <span class="status-badge status-answered"><span class="status-dot"></span> Terjawab (<?= $jumlahJawaban ?>)</span>
+                                <?php else: ?>
+                                    <span class="status-badge status-pending"><span class="status-dot"></span> Menunggu Jawaban</span>
+                                <?php endif; ?>
                             </div>
                             <div class="question-card-content">
                                 <h3><?= e($item['isi']) ?></h3>
                                 <div class="question-card-bottom">
                                     <div class="question-tags">
-                                        <span class="tag">Personal Q&amp;A</span>
+                                        <span class="tag"><?= e($item['topik'] ?? 'Umum') ?></span>
                                         <span class="tag">Server: <?= e($item['nama_server'] ?? 'Tidak diketahui') ?></span>
                                     </div>
 
-                                    <!Tombol baru: membuka halaman jawab.php dengan ID pertanyaan>
-                                    <a href="jawab.php?id=<?= (int)$item['id'] ?>" class="answer-link">↗ Jawab Pertanyaan</a>
+                                    <!-- Tombol menuju halaman jawab.php dengan ID pertanyaan -->
+                                    <a href="jawab.php?id=<?= (int)$item['id'] ?>" class="answer-link" aria-label="Buka halaman jawab pertanyaan dengan ID <?= (int)$item['id'] ?>">↗ Jawab Pertanyaan</a>
                                     <form class="upvote-form" method="post" action="<?= e(pageUrl($halaman, $sort, $cari)) ?>">
                                         <input type="hidden" name="aksi" value="upvote">
                                         <input type="hidden" name="id_pertanyaan" value="<?= (int)$item['id'] ?>">
-                                        <input type="hidden" name="csrf_token" value="<?= e($_SESSION['qna_csrf']) ?>">
-                                        <button type="submit" class="upvote-button" <?= $alreadyVoted ? 'disabled' : '' ?>>
+                                        <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                                        <button type="submit" class="upvote-button" aria-label="<?= $alreadyVoted ? 'Sudah memberikan dukungan untuk pertanyaan ini' : 'Berikan dukungan (upvote) untuk pertanyaan ini' ?>" <?= $alreadyVoted ? 'disabled' : '' ?>>
                                             <span class="upvote-arrow">↑</span>
                                             <strong><?= number_format((int)$item['upvote'], 0, ',', '.') ?></strong>
                                             <span class="upvote-label">Dukungan</span>
@@ -465,5 +377,39 @@ try {
             <a href="../index.php" class="footer-link">← Kembali ke Personal Page</a>
         </footer>
     </main>
+    <script>
+        document.querySelectorAll('.upvote-form').forEach((form) => {
+            form.addEventListener('submit', async (event) => {
+                const button = form.querySelector('.upvote-button');
+                if (!button || button.disabled || !window.fetch) return;
+                event.preventDefault();
+                button.disabled = true;
+
+                try {
+                    const response = await fetch(form.getAttribute('action') || window.location.href, {
+                        method: 'POST',
+                        body: new FormData(form),
+                        headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+                    });
+                    const data = await response.json();
+                    if (response.ok && data.success) {
+                        const countEl = button.querySelector('strong');
+                        const actionEl = button.querySelector('.upvote-action');
+                        if (countEl && typeof data.upvote === 'number') {
+                            countEl.textContent = new Intl.NumberFormat('id-ID').format(data.upvote);
+                        }
+                        if (actionEl) actionEl.textContent = '✓ Didukung';
+                        button.setAttribute('aria-label', 'Sudah memberikan dukungan untuk pertanyaan ini');
+                    } else {
+                        button.disabled = false;
+                        if (data && data.message) alert(data.message);
+                    }
+                } catch (err) {
+                    button.disabled = false;
+                    form.submit();
+                }
+            });
+        });
+    </script>
 </body>
 </html>

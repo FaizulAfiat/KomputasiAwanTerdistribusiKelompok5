@@ -1,6 +1,6 @@
 # Aplikasi Tanya Jawab (Q&A) - Kelompok 05
 
-Aplikasi bersama untuk Tugas 1 (Pra-UTS) mata kuliah Komputasi Awan dan Terdistribusi. Pengunjung dapat mengajukan pertanyaan, pemilik laman menjawab, dan pertanyaan dapat di-upvote. Setiap data mencatat `route_id`, yaitu identitas server yang menerima data tersebut.
+Aplikasi bersama untuk Tugas 1 (Pra-UTS) mata kuliah Komputasi Awan dan Terdistribusi. Setiap anggota men-deploy kode Q&A yang sama pada personal page masing-masing. Pertanyaan dan jawaban disimpan di database bersama; `site_id` menentukan ruang Q&A pemilik data, sedangkan `route_id` mencatat identitas server yang menerima data tersebut.
 
 ## Aplikasi yang dipilih
 
@@ -35,23 +35,36 @@ Repo ini adalah isi folder `app/` pada personal page masing-masing anggota:
 
 ```
 htdocs/personal/
-├── index.php            <- personal page (individu, tidak ada di repo ini)
+├── index.php            <- personal page (individu)
+├── qna.php              <- (opsional) UI daftar Q&A individu di luar app/
+├── qna-tanya.php        <- (opsional) UI form tanya individu di luar app/
+├── qna-jawab.php        <- (opsional) UI detail/jawab/moderasi individu di luar app/
 ├── assets/              <- css, js, gambar (individu)
-├── identity.php         <- identitas mahasiswa (lokal, tidak di repo)
+├── identity.php         <- identitas anggota (lokal, tidak di repo)
 ├── config/
 │   ├── .htaccess        <- isi: Require all denied
 │   └── db.php           <- kredensial database (lokal, tidak di repo)
-└── app/                 <- hasil git clone repo ini
-    ├── index.php        <- halaman aplikasi bersama
-    ├── lib/db.php       <- koneksi PDO
+└── app/                 <- hasil git clone repo kelompok (backend bersama + fallback UI)
+    ├── index.php        <- redirect ke ../qna.php jika ada, atau daftar-pertanyaan.php
+    ├── services/
+    │   └── qna_service.php <- service PHP bersama (query, CSRF, validasi, moderasi, upvote)
+    ├── daftar-pertanyaan.php
+    ├── form-tanya.php
+    ├── proses_tanya.php
+    ├── jawab.php
+    ├── lib/
+    │   ├── db.php
+    │   ├── security.php
+    │   └── validation.php
     ├── partials/served_by.php
     └── sql/schema.sql
 ```
 
 Aturan struktur:
 - Folder `app/` hanya berisi kode dari repo ini dan tidak diubah secara lokal. Perubahan dilakukan lewat commit ke repo.
+- Setiap anggota dapat membuat tampilan Q&A masing-masing di luar `app/` (`qna.php`, `qna-tanya.php`, `qna-jawab.php`) cukup dengan memanggil `require_once __DIR__ . '/app/services/qna_service.php';` (`qna_bootstrap()`, `qna_list_questions()`, `qna_handle_upvote()`, `qna_handle_question_submit()`, `qna_handle_detail_post()`, `qna_get_question_detail()`). Jika file `qna.php` belum dibuat, `app/index.php` otomatis memakai tampilan bawaan di dalam `app/`.
 - `identity.php` dan `config/db.php` berada di luar `app/`, sehingga tidak ikut ter-commit.
-- Semua tautan memakai path relatif (misalnya `app/index.php`).
+- Semua tautan memakai path relatif (misalnya `app/index.php` atau `qna.php`).
 
 ## Cara instalasi
 
@@ -130,6 +143,7 @@ SELECT * FROM anggota;
 define('MEMBER_ROUTE', 'm0'); // m0 = ketua, m1..m4 = anggota
 define('MEMBER_NAMA', 'Nama Mahasiswa');
 define('MEMBER_NIM', '1030xxxxxxxx');
+define('MEMBER_MOD_KEY', 'kunci-moderasi-lokal'); // kunci pemilik untuk fitur moderasi di jawab.php
 ```
 
 `personal/config/db.php`:
@@ -164,8 +178,10 @@ Pastikan `http://localhost/personal/config/db.php` menampilkan **403 Forbidden**
 | Tabel | Kolom utama |
 |---|---|
 | `anggota` | `route_id` (PK), `nim`, `nama` |
-| `pertanyaan` | `id`, `route_id` (FK), `nama`, `isi`, `upvote`, `disembunyikan`, `created_at` |
-| `jawaban` | `id`, `pertanyaan_id` (FK), `route_id` (FK), `isi`, `created_at` |
+| `pertanyaan` | `id`, `site_id` (FK pemilik ruang Q&A), `route_id` (FK server penerima), `nama`, `email` (opsional, privat), `topik`, `isi`, `upvote`, `disembunyikan`, `created_at` |
+| `jawaban` | `id`, `pertanyaan_id` (FK), `site_id` (FK pemilik ruang Q&A), `route_id` (FK server pengirim), `isi`, `created_at` |
+
+`site_id` pada `pertanyaan` menentukan personal page yang memiliki ruang Q&A. Nilainya berasal dari `MEMBER_ROUTE` di `identity.php`. `route_id` tetap mencatat server/anggota yang menerima data, sesuai konsep route pada tugas. Saat skema dijalankan ulang, baris lama yang belum memiliki `site_id` otomatis diisi dari `route_id`.
 
 Skema lengkap ada di `sql/schema.sql`.
 
@@ -195,16 +211,6 @@ Skema lengkap ada di `sql/schema.sql`.
    git checkout main
    git pull
    ```
-
-## Pembagian tugas
-
-| Anggota | Branch | Fitur |
-|---|---|---|
-| m0 | `fitur/db-inti` | `sql/schema.sql`, `lib/db.php`, README |
-| _isi_ | `fitur/daftar-pertanyaan` | Daftar pertanyaan, paginasi, `partials/served_by.php` |
-| _isi_ | `fitur/form-tanya` | Form bertanya, validasi JavaScript dan PHP |
-| _isi_ | `fitur/jawaban` | Form jawab, tampilan jawaban, moderasi |
-| _isi_ | `fitur/upvote` | Tombol upvote AJAX, endpoint upvote atomik |
 
 ## Uji keamanan sederhana
 

@@ -6,199 +6,38 @@
 // Design System: Stitch UI (Editorial Neo-Brutalist / Tactile Paper)
 // ==============================================================================
 
-ini_set('display_errors', 1);
-error_reporting(E_ALL);
+require_once __DIR__ . '/services/qna_service.php';
 
-// Panggil koneksi database
-require_once __DIR__ . '/lib/db.php';
-
-// Panggil identitas jika tersedia di root
-if (file_exists(__DIR__ . '/../identity.php')) {
-    require_once __DIR__ . '/../identity.php';
-} elseif (file_exists(__DIR__ . '/../../identity.php')) {
-    require_once __DIR__ . '/../../identity.php';
-}
-
-if (!defined('MEMBER_ROUTE')) define('MEMBER_ROUTE', 'm1');
-if (!defined('MEMBER_NAMA')) define('MEMBER_NAMA', 'Raynar Khalid Mahardika Sumarno');
-if (!defined('MEMBER_NIM')) define('MEMBER_NIM', '103012430017');
-
-$pdo = null;
-$dbError = null;
-try {
-    $pdo = db();
-} catch (Throwable $e) {
-    $dbError = $e->getMessage();
-}
+$ctx = qna_bootstrap();
+$siteId = $ctx['site_id'];
+$csrfToken = $ctx['csrf_token'];
+$isOwner = $ctx['is_owner'];
+$dbError = $ctx['db_error'];
 
 $alert = null;
 $alertType = 'info';
 
-// ==============================================================================
-// 1. PROSES POST: TAMBAH JAWABAN & MODERASI PERTANYAAN
-// ==============================================================================
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
-    $action = $_POST['action'] ?? 'jawab';
-    $pertanyaanId = isset($_POST['pertanyaan_id']) ? (int)$_POST['pertanyaan_id'] : 0;
-    $isAjax = (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest') 
-              || (isset($_SERVER['HTTP_ACCEPT']) && strpos($_SERVER['HTTP_ACCEPT'], 'application/json') !== false);
-
-    if ($pertanyaanId <= 0) {
-        $alert = 'ID Pertanyaan tidak valid.';
-        $alertType = 'error';
-    } else {
-        // Cek keberadaan pertanyaan
-        $stmtCek = $pdo->prepare("SELECT id, disembunyikan FROM pertanyaan WHERE id = :id");
-        $stmtCek->execute([':id' => $pertanyaanId]);
-        $pertanyaanData = $stmtCek->fetch();
-
-        if (!$pertanyaanData) {
-            $alert = 'Pertanyaan tidak ditemukan atau sudah dihapus.';
-            $alertType = 'error';
-        } else {
-            // A. MODERASI PERTANYAAN (Toggle Sembunyikan / Tampilkan)
-            if ($action === 'moderasi') {
-                try {
-                    $stmtMod = $pdo->prepare("UPDATE pertanyaan SET disembunyikan = NOT disembunyikan WHERE id = :id RETURNING disembunyikan");
-                    $stmtMod->execute([':id' => $pertanyaanId]);
-                    $statusBaru = $stmtMod->fetchColumn();
-
-                    $msg = $statusBaru ? 'Pertanyaan berhasil disembunyikan (moderasi aktif).' : 'Pertanyaan berhasil dipulihkan (tampil kembali ke publik).';
-
-                    if ($isAjax) {
-                        header('Content-Type: application/json; charset=utf-8');
-                        echo json_encode(['success' => true, 'message' => $msg, 'disembunyikan' => (bool)$statusBaru]);
-                        exit;
-                    }
-
-                    header("Location: jawab.php?id={$pertanyaanId}&msg=" . urlencode($msg) . "&type=" . ($statusBaru ? 'warning' : 'success'));
-                    exit;
-                } catch (Throwable $e) {
-                    $alert = 'Gagal melakukan moderasi: ' . $e->getMessage();
-                    $alertType = 'error';
-                }
-            }
-            // B. TAMBAH JAWABAN (Form Jawab)
-            elseif ($action === 'jawab') {
-                $isi = isset($_POST['isi']) ? trim($_POST['isi']) : '';
-                $routeId = isset($_POST['route_id']) && !empty(trim($_POST['route_id'])) ? trim($_POST['route_id']) : MEMBER_ROUTE;
-
-                // Validasi sisi server (PHP)
-                if ($isi === '') {
-                    $alert = 'Isi jawaban tidak boleh kosong.';
-                    $alertType = 'error';
-                } elseif (mb_strlen($isi, 'UTF-8') < 3) {
-                    $alert = 'Isi jawaban minimal 3 karakter.';
-                    $alertType = 'error';
-                } elseif (mb_strlen($isi, 'UTF-8') > 5000) {
-                    $alert = 'Isi jawaban terlalu panjang (maksimal 5000 karakter).';
-                    $alertType = 'error';
-                } else {
-                    try {
-                        // Pastikan route_id valid pada tabel anggota
-                        $stmtR = $pdo->prepare("SELECT route_id FROM anggota WHERE route_id = :route_id");
-                        $stmtR->execute([':route_id' => $routeId]);
-                        if (!$stmtR->fetch()) {
-                            $routeId = MEMBER_ROUTE;
-                        }
-
-                        // Simpan jawaban dengan prepared statement (Aman dari SQL Injection)
-                        $stmtIns = $pdo->prepare("
-                            INSERT INTO jawaban (pertanyaan_id, route_id, isi, created_at)
-                            VALUES (:pertanyaan_id, :route_id, :isi, CURRENT_TIMESTAMP)
-                        ");
-                        $stmtIns->execute([
-                            ':pertanyaan_id' => $pertanyaanId,
-                            ':route_id' => $routeId,
-                            ':isi' => $isi
-                        ]);
-
-                        $msg = 'Jawaban berhasil dikirim dan tersimpan di database PostgreSQL!';
-                        if ($isAjax) {
-                            header('Content-Type: application/json; charset=utf-8');
-                            echo json_encode(['success' => true, 'message' => $msg]);
-                            exit;
-                        }
-
-                        header("Location: jawab.php?id={$pertanyaanId}&status=sukses&msg=" . urlencode($msg) . "&type=success#jawaban-terbaru");
-                        exit;
-                    } catch (Throwable $e) {
-                        $alert = 'Gagal menyimpan jawaban: ' . $e->getMessage();
-                        $alertType = 'error';
-                    }
-                }
-            }
-        }
-    }
-
-    if ($isAjax && $alert) {
-        header('Content-Type: application/json; charset=utf-8', true, 400);
-        echo json_encode(['success' => false, 'error' => $alert]);
-        exit;
-    }
+$flash = qna_consume_flash('qna_jawab_flash');
+if ($flash) {
+    $alert = $flash['message'];
+    $alertType = $flash['type'];
 }
 
-// Flash message dari redirect URL
-if (isset($_GET['msg'])) {
-    $alert = $_GET['msg'];
-    $alertType = isset($_GET['type']) ? $_GET['type'] : 'success';
+$postAlert = qna_handle_detail_post($ctx, 'jawab.php');
+if ($postAlert) {
+    $alert = $postAlert['message'];
+    $alertType = $postAlert['type'];
 }
+$isOwner = $ctx['is_owner'];
 
-// ==============================================================================
-// 2. QUERY DATA PERTANYAAN & JAWABAN
-// ==============================================================================
 $pertanyaanId = isset($_GET['id']) ? (int)$_GET['id'] : 0;
-$pertanyaan = null;
-$daftarJawaban = [];
-$semuaPertanyaan = [];
-$daftarAnggota = [];
-
-if ($pdo) {
-    // Ambil daftar anggota untuk opsi pemilihan route jika ingin simulasi
-    try {
-        $daftarAnggota = $pdo->query("SELECT route_id, nama, nim FROM anggota ORDER BY route_id ASC")->fetchAll();
-    } catch (Throwable $e) {
-        $daftarAnggota = [];
-    }
-
-    if ($pertanyaanId > 0) {
-        // Ambil detail pertanyaan beserta identitas penanya
-        $stmtP = $pdo->prepare("
-            SELECT p.*, a.nama AS nama_anggota, a.nim AS nim_anggota
-            FROM pertanyaan p
-            LEFT JOIN anggota a ON p.route_id = a.route_id
-            WHERE p.id = :id
-        ");
-        $stmtP->execute([':id' => $pertanyaanId]);
-        $pertanyaan = $stmtP->fetch();
-
-        if ($pertanyaan) {
-            // Ambil seluruh jawaban untuk pertanyaan ini beserta nama penjawab
-            $stmtJ = $pdo->prepare("
-                SELECT j.*, a.nama AS nama_penjawab, a.nim AS nim_penjawab
-                FROM jawaban j
-                LEFT JOIN anggota a ON j.route_id = a.route_id
-                WHERE j.pertanyaan_id = :id
-                ORDER BY j.created_at ASC
-            ");
-            $stmtJ->execute([':id' => $pertanyaanId]);
-            $daftarJawaban = $stmtJ->fetchAll();
-        }
-    } else {
-        // Jika tidak ada ID pertanyaan, tampilkan daftar pertanyaan untuk dipilih
-        $stmtList = $pdo->query("
-            SELECT p.*, a.nama AS nama_anggota, 
-                   (SELECT COUNT(*) FROM jawaban WHERE pertanyaan_id = p.id) AS jumlah_jawaban
-            FROM pertanyaan p
-            LEFT JOIN anggota a ON p.route_id = a.route_id
-            ORDER BY p.created_at DESC
-            LIMIT 30
-        ");
-        if ($stmtList) {
-            $semuaPertanyaan = $stmtList->fetchAll();
-        }
-    }
+$detail = qna_get_question_detail($ctx, $pertanyaanId);
+if (!empty($detail['error']) && !$dbError) {
+    $dbError = 'Data pertanyaan belum dapat dimuat. Pastikan PostgreSQL berjalan dan skema sql/schema.sql sudah diimpor.';
 }
+$pertanyaan = $detail['pertanyaan'];
+$daftarJawaban = $detail['daftar_jawaban'];
+$semuaPertanyaan = $detail['semua_pertanyaan'];
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -434,8 +273,8 @@ if ($pdo) {
                             </span>
                         </div>
 
-                        <!-- MODERASI BADGE & TOGGLE BUTTON -->
-                        <div class="flex items-center gap-2.5">
+                        <!-- MODERASI BADGE & TOGGLE BUTTON (KHUSUS PEMILIK LAMAN) -->
+                        <div class="flex flex-wrap items-center gap-2.5">
                             <?php if ($pertanyaan['disembunyikan']): ?>
                                 <span class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#FFDAD6] text-[#93000A] font-label-sm text-label-sm font-bold border-[1.5px] border-on-surface shadow-[1px_1px_0px_#1c1b1b]">
                                     <span>🔒 Disembunyikan</span>
@@ -446,14 +285,35 @@ if ($pdo) {
                                 </span>
                             <?php endif; ?>
 
-                            <!-- Tombol Moderasi -->
-                            <form method="POST" action="jawab.php" onsubmit="return confirm('Apakah Anda yakin ingin <?= $pertanyaan['disembunyikan'] ? 'menampilkan kembali pertanyaan ini ke publik' : 'menyembunyikan pertanyaan ini (moderasi)' ?>?');" class="inline m-0">
-                                <input type="hidden" name="action" value="moderasi">
-                                <input type="hidden" name="pertanyaan_id" value="<?= (int)$pertanyaan['id'] ?>">
-                                <button type="submit" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full <?= $pertanyaan['disembunyikan'] ? 'bg-[#DDECCF] hover:bg-[#cbe3b7] text-[#244822]' : 'bg-surface-container-low hover:bg-[#FFDAD6] hover:text-[#93000A] text-on-surface' ?> font-label-md text-label-md font-bold border-[1.5px] border-on-surface shadow-[1.5px_1.5px_0px_#1c1b1b] hover:shadow-[3px_3px_0px_#1c1b1b] active:translate-x-[1px] active:translate-y-[1px] transition-all cursor-pointer">
-                                    <span><?= $pertanyaan['disembunyikan'] ? '👁️ Pulihkan' : '🙈 Sembunyikan' ?></span>
-                                </button>
-                            </form>
+                            <?php if ($isOwner): ?>
+                                <!-- Tombol Moderasi -->
+                                <form method="POST" action="jawab.php" onsubmit="return confirm('Apakah Anda yakin ingin <?= $pertanyaan['disembunyikan'] ? 'menampilkan kembali pertanyaan ini ke publik' : 'menyembunyikan pertanyaan ini (moderasi)' ?>?');" class="inline m-0">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                                    <input type="hidden" name="action" value="moderasi">
+                                    <input type="hidden" name="pertanyaan_id" value="<?= (int)$pertanyaan['id'] ?>">
+                                    <button type="submit" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full <?= $pertanyaan['disembunyikan'] ? 'bg-[#DDECCF] hover:bg-[#cbe3b7] text-[#244822]' : 'bg-surface-container-low hover:bg-[#FFDAD6] hover:text-[#93000A] text-on-surface' ?> font-label-md text-label-md font-bold border-[1.5px] border-on-surface shadow-[1.5px_1.5px_0px_#1c1b1b] hover:shadow-[3px_3px_0px_#1c1b1b] active:translate-x-[1px] active:translate-y-[1px] transition-all cursor-pointer">
+                                        <span><?= $pertanyaan['disembunyikan'] ? '👁️ Pulihkan' : '🙈 Sembunyikan' ?></span>
+                                    </button>
+                                </form>
+                                <form method="POST" action="jawab.php" class="inline m-0">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                                    <input type="hidden" name="action" value="owner_logout">
+                                    <input type="hidden" name="pertanyaan_id" value="<?= (int)$pertanyaan['id'] ?>">
+                                    <button type="submit" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-surface-container text-on-surface-variant hover:text-on-surface font-label-sm text-label-sm font-semibold border-[1px] border-on-surface cursor-pointer" title="Kunci kembali Mode Pemilik">
+                                        🔒 Kunci
+                                    </button>
+                                </form>
+                            <?php else: ?>
+                                <form method="POST" action="jawab.php" class="inline-flex items-center gap-1.5 m-0">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                                    <input type="hidden" name="action" value="owner_login">
+                                    <input type="hidden" name="pertanyaan_id" value="<?= (int)$pertanyaan['id'] ?>">
+                                    <input type="password" name="mod_key" placeholder="Kunci Pemilik" required class="px-3 py-1 rounded-full bg-surface-container-lowest text-on-surface font-label-sm text-label-sm border-[1.5px] border-on-surface w-32 focus:outline-none">
+                                    <button type="submit" class="px-3 py-1 rounded-full bg-surface-container-low hover:bg-secondary-container text-on-surface font-label-sm text-label-sm font-bold border-[1.5px] border-on-surface shadow-[1px_1px_0px_#1c1b1b] cursor-pointer">
+                                        Buka Moderasi
+                                    </button>
+                                </form>
+                            <?php endif; ?>
                         </div>
                     </div>
 
@@ -573,36 +433,19 @@ if ($pdo) {
                     </div>
 
                     <form id="formJawab" method="POST" action="jawab.php" class="space-y-5" novalidate>
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
                         <input type="hidden" name="action" value="jawab">
                         <input type="hidden" name="pertanyaan_id" value="<?= (int)$pertanyaan['id'] ?>">
 
-                        <!-- Pemilihan Route ID (Default ke identitas lokal) -->
+                        <!-- Identitas pengirim ditentukan oleh konfigurasi server, bukan pilihan browser. -->
                         <div class="space-y-2">
                             <label class="font-label-md text-label-md text-on-surface font-semibold flex items-center justify-between">
-                                <span>Identitas Server Pengirim (Route)</span>
-                                <span class="font-label-sm text-label-sm text-on-surface-variant font-normal">Sesuai arsitektur terdistribusi</span>
+                                <span>Identitas Server Pengirim</span>
+                                <span class="font-label-sm text-label-sm text-on-surface-variant font-normal">Diambil dari konfigurasi situs</span>
                             </label>
-                            
-                            <div class="flex flex-wrap gap-2 pt-1" id="routePills">
-                                <?php if (!empty($daftarAnggota)): ?>
-                                    <?php foreach ($daftarAnggota as $m): ?>
-                                        <button 
-                                            type="button" 
-                                            class="route-pill-btn px-3.5 py-1.5 rounded-full border-[1.5px] border-on-surface font-label-md text-label-md transition-all <?= $m['route_id'] === MEMBER_ROUTE ? 'bg-primary-container text-on-surface font-bold shadow-[2px_2px_0px_#1c1b1b]' : 'bg-surface-container-lowest text-on-surface-variant hover:text-on-surface shadow-[1px_1px_0px_#1c1b1b]' ?>"
-                                            onclick="selectRoute(this, '<?= htmlspecialchars($m['route_id']) ?>')">
-                                            <?= $m['route_id'] === MEMBER_ROUTE ? '✦ ' : '' ?><?= htmlspecialchars($m['route_id']) ?>: <?= htmlspecialchars($m['nama']) ?>
-                                        </button>
-                                    <?php endforeach; ?>
-                                <?php else: ?>
-                                    <button 
-                                        type="button" 
-                                        class="route-pill-btn px-3.5 py-1.5 rounded-full border-[1.5px] border-on-surface font-label-md text-label-md transition-all bg-primary-container text-on-surface font-bold shadow-[2px_2px_0px_#1c1b1b]"
-                                        onclick="selectRoute(this, '<?= htmlspecialchars(MEMBER_ROUTE) ?>')">
-                                        ✦ <?= htmlspecialchars(MEMBER_ROUTE) ?>: <?= htmlspecialchars(MEMBER_NAMA) ?>
-                                    </button>
-                                <?php endif; ?>
+                            <div class="inline-flex items-center px-3.5 py-1.5 rounded-full border-[1.5px] border-on-surface bg-primary-container text-on-surface font-label-md text-label-md font-bold shadow-[2px_2px_0px_#1c1b1b]">
+                                ✦ <?= htmlspecialchars(MEMBER_ROUTE, ENT_QUOTES, 'UTF-8') ?>: <?= htmlspecialchars(MEMBER_NAMA, ENT_QUOTES, 'UTF-8') ?>
                             </div>
-                            <input type="hidden" name="route_id" id="selectedRouteId" value="<?= htmlspecialchars(MEMBER_ROUTE) ?>">
                         </div>
 
                         <!-- Textarea Jawaban -->
@@ -801,27 +644,13 @@ if ($pdo) {
             }
         }
 
-        // Pilihan Route ID Penjawab
-        function selectRoute(buttonElement, routeValue) {
-            const routeInput = document.getElementById('selectedRouteId');
-            if (routeInput) routeInput.value = routeValue;
-
-            const allButtons = document.querySelectorAll('.route-pill-btn');
-            allButtons.forEach(btn => {
-                btn.className = "route-pill-btn px-3.5 py-1.5 rounded-full border-[1.5px] border-on-surface font-label-md text-label-md transition-all bg-surface-container-lowest text-on-surface-variant hover:text-on-surface shadow-[1px_1px_0px_#1c1b1b]";
-                btn.textContent = btn.textContent.replace('✦ ', '');
-            });
-
-            buttonElement.className = "route-pill-btn px-3.5 py-1.5 rounded-full border-[1.5px] border-on-surface font-label-md text-label-md transition-all bg-primary-container text-on-surface font-bold shadow-[2px_2px_0px_#1c1b1b]";
-            buttonElement.textContent = '✦ ' + buttonElement.textContent.trim();
-        }
-
         // Tutup Modal Sukses
         function closeModal() {
             const modal = document.getElementById('successModal');
             if (modal) modal.classList.add('hidden');
-            // Bersihkan parameter dari URL agar tidak memicu modal lagi saat direfresh
-            window.history.replaceState({}, document.title, window.location.pathname + window.location.search.replace(/([&?]status=sukses|&?msg=[^&]*|&?type=[^&]*)/g, ''));
+            const url = new URL(window.location.href);
+            url.searchParams.delete('status');
+            window.history.replaceState({}, document.title, url.pathname + (url.search ? url.search : '') + url.hash);
         }
 
         // Validasi Submit Form
