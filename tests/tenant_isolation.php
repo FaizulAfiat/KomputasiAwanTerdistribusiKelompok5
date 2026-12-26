@@ -1,7 +1,7 @@
 <?php
 // Integration test: a site's public Q&A list must not reveal another site's questions.
 
-require_once __DIR__ . '/../lib/db.php';
+require_once __DIR__ . '/../services/qna_service.php';
 require_once __DIR__ . '/../../identity.php';
 
 function assertTrue(bool $condition, string $message): void
@@ -68,20 +68,17 @@ try {
         'isi' => $marker . '_M1',
     ]);
 
-    $_GET = ['cari' => $marker];
-    $_SERVER['REQUEST_METHOD'] = 'GET';
-    ob_start();
-    require __DIR__ . '/../daftar-pertanyaan.php';
-    $html = ob_get_clean();
+    $_SESSION = ['qna_voted' => []];
+    $ctx = ['pdo' => $pdo, 'site_id' => MEMBER_ROUTE];
+    $list = qna_list_questions($ctx, ['cari' => $marker, 'halaman' => 1, 'urut' => 'terbaru'], 10);
 
-    assertTrue(str_contains($html, $marker . '_M0'), 'Current site question is missing from the list');
-    assertTrue(!str_contains($html, $marker . '_M1'), 'Another site question leaked into the list');
+    assertTrue(!$list['error'], 'Question list query failed');
+    $contents = array_column($list['items'], 'isi');
+    assertTrue(in_array($marker . '_M0', $contents, true), 'Current site question is missing from the list');
+    assertTrue(!in_array($marker . '_M1', $contents, true), 'Another site question leaked into the list');
 
     echo "PASS: public question list is isolated by site_id\n";
 } catch (Throwable $e) {
-    if (ob_get_level() > 0) {
-        ob_end_clean();
-    }
     fwrite(STDERR, 'FAIL: ' . $e->getMessage() . "\n");
     $exitCode = 1;
 } finally {
