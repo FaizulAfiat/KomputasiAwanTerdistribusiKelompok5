@@ -1,6 +1,8 @@
 # Aplikasi Tanya Jawab (Q&A) - Kelompok 05
 
-Aplikasi bersama untuk Tugas 1 (Pra-UTS) mata kuliah Komputasi Awan dan Terdistribusi. Setiap anggota men-deploy kode Q&A yang sama pada personal page masing-masing. Pertanyaan dan jawaban disimpan di database bersama; `site_id` menentukan ruang Q&A pemilik data, sedangkan `route_id` mencatat identitas server yang menerima data tersebut.
+Repo ini adalah **backend bersama** untuk Tugas Komputasi Awan dan Terdistribusi. Aplikasi yang dipilih adalah **Tanya Jawab (Q&A)**. Semua tampilan (frontend) berada di folder `personal/` masing-masing anggota, di luar repo ini.
+
+Pertanyaan dan jawaban disimpan di database bersama; `site_id` menentukan ruang Q&A pemilik data, sedangkan `route_id` mencatat identitas server yang menerima data tersebut.
 
 ## Aplikasi yang dipilih
 
@@ -10,7 +12,7 @@ Aplikasi bersama untuk Tugas 1 (Pra-UTS) mata kuliah Komputasi Awan dan Terdistr
 |---|---|
 | Fungsi tulis | Form bertanya dan form menjawab |
 | Fungsi baca | Daftar pertanyaan terbaru atau terpopuler beserta jawabannya |
-| Fitur tambahan | Paginasi dan moderasi (menyembunyikan pertanyaan) |
+| Fitur tambahan | Paginasi, pencarian, dan moderasi (menyembunyikan pertanyaan) |
 | Upvote | Counter atomik: `UPDATE ... SET upvote = upvote + 1` |
 
 ## Anggota dan route
@@ -27,44 +29,51 @@ Aplikasi bersama untuk Tugas 1 (Pra-UTS) mata kuliah Komputasi Awan dan Terdistr
 
 - PHP 8.x (Apache, via XAMPP atau WAMP)
 - PostgreSQL (akses lewat PDO dengan driver `pdo_pgsql`)
-- HTML, CSS, dan JavaScript di sisi klien
+- HTML, CSS, dan JavaScript di sisi klien (disimpan di frontend masing-masing)
 
 ## Struktur folder
 
-Repo ini adalah isi folder `app/` pada personal page masing-masing anggota:
+Repo ini (`app/`) hanya berisi backend:
+
+```
+personal/app/              <- hasil git clone repo kelompok (backend bersama)
+├── index.php              <- redirect ke ../qna.php (frontend), atau 404 jika belum ada
+├── services/
+│   └── qna_service.php    <- service PHP bersama (query, CSRF, validasi, moderasi, upvote)
+├── lib/
+│   ├── db.php
+│   ├── security.php
+│   └── validation.php
+├── partials/served_by.php
+├── sql/schema.sql
+├── tests/
+│   ├── input_security.php
+│   └── tenant_isolation.php
+└── README.md
+```
+
+Frontend berada di folder `personal/` milik masing-masing anggota (tidak di-commit ke repo ini):
 
 ```
 htdocs/personal/
-├── index.php            <- personal page (individu)
-├── qna.php              <- (opsional) UI daftar Q&A individu di luar app/
-├── qna-tanya.php        <- (opsional) UI form tanya individu di luar app/
-├── qna-jawab.php        <- (opsional) UI detail/jawab/moderasi individu di luar app/
-├── assets/              <- css, js, gambar (individu)
-├── identity.php         <- identitas anggota (lokal, tidak di repo)
+├── index.php              <- personal page (individu)
+├── qna.php                <- (frontend) UI daftar Q&A
+├── qna-tanya.php          <- (frontend) UI form tanya
+├── qna-jawab.php          <- (frontend) UI detail/jawab/moderasi
+├── assets/                <- css, js, gambar (individu)
+├── identity.php           <- identitas anggota (lokal, tidak di repo)
 ├── config/
-│   ├── .htaccess        <- isi: Require all denied
-│   └── db.php           <- kredensial database (lokal, tidak di repo)
-└── app/                 <- hasil git clone repo kelompok (backend bersama + fallback UI)
-    ├── index.php        <- redirect ke ../qna.php jika ada, atau daftar-pertanyaan.php
-    ├── services/
-    │   └── qna_service.php <- service PHP bersama (query, CSRF, validasi, moderasi, upvote)
-    ├── daftar-pertanyaan.php
-    ├── form-tanya.php
-    ├── proses_tanya.php
-    ├── jawab.php
-    ├── lib/
-    │   ├── db.php
-    │   ├── security.php
-    │   └── validation.php
-    ├── partials/served_by.php
-    └── sql/schema.sql
+│   ├── .htaccess          <- isi: Require all denied
+│   └── db.php             <- kredensial database (lokal, tidak di repo)
+└── app/                   <- backend bersama (repo ini)
 ```
 
 Aturan struktur:
-- Folder `app/` hanya berisi kode dari repo ini dan tidak diubah secara lokal. Perubahan dilakukan lewat commit ke repo.
-- Setiap anggota dapat membuat tampilan Q&A masing-masing di luar `app/` (`qna.php`, `qna-tanya.php`, `qna-jawab.php`) cukup dengan memanggil `require_once __DIR__ . '/app/services/qna_service.php';` (`qna_bootstrap()`, `qna_list_questions()`, `qna_handle_upvote()`, `qna_handle_question_submit()`, `qna_handle_detail_post()`, `qna_get_question_detail()`). Jika file `qna.php` belum dibuat, `app/index.php` otomatis memakai tampilan bawaan di dalam `app/`.
+- Folder `app/` hanya berisi kode backend dari repo ini dan tidak diubah secara lokal. Perubahan dilakukan lewat commit ke repo.
+- Setiap anggota membuat frontend Q&A sendiri di luar `app/` (`qna.php`, `qna-tanya.php`, `qna-jawab.php`) dengan memanggil `require_once __DIR__ . '/app/services/qna_service.php';` lalu memakai `qna_bootstrap()`, `qna_list_questions()`, `qna_handle_upvote()`, `qna_handle_question_submit()`, `qna_handle_detail_post()`, `qna_get_question_detail()`.
 - `identity.php` dan `config/db.php` berada di luar `app/`, sehingga tidak ikut ter-commit.
-- Semua tautan memakai path relatif (misalnya `app/index.php` atau `qna.php`).
+- Semua tautan memakai path relatif (misalnya `qna.php` atau `app/services/...`).
+- Jika `qna.php` belum ada, `app/index.php` menampilkan 404 dengan pesan agar frontend dibuat di `personal/`.
 
 ## Cara instalasi
 
@@ -143,7 +152,7 @@ SELECT * FROM anggota;
 define('MEMBER_ROUTE', 'm0'); // m0 = ketua, m1..m4 = anggota
 define('MEMBER_NAMA', 'Nama Mahasiswa');
 define('MEMBER_NIM', '1030xxxxxxxx');
-define('MEMBER_MOD_KEY', 'kunci-moderasi-lokal'); // kunci pemilik untuk fitur moderasi di jawab.php
+define('MEMBER_MOD_KEY', 'kunci-moderasi-lokal'); // kunci pemilik untuk fitur moderasi
 ```
 
 `personal/config/db.php`:
@@ -167,11 +176,15 @@ Require all denied
 
 Pastikan `http://localhost/personal/config/db.php` menampilkan **403 Forbidden**.
 
-### 7. Jalankan
+### 7. Siapkan frontend
+
+Buat `personal/qna.php`, `personal/qna-tanya.php`, dan `personal/qna-jawab.php` yang memanggil `app/services/qna_service.php`. Setiap anggota bebas membuat tampilan sendiri; backend tetap sama.
+
+### 8. Jalankan
 
 - Nyalakan **Apache** di XAMPP Control Panel.
 - Pastikan layanan PostgreSQL berstatus **Running** (`services.msc`).
-- Buka `http://localhost/personal/` dan `http://localhost/personal/app/`.
+- Buka `http://localhost/personal/` (personal page) dan `http://localhost/personal/qna.php` (aplikasi Q&A).
 
 ## Skema database
 
@@ -211,6 +224,7 @@ Skema lengkap ada di `sql/schema.sql`.
    git checkout main
    git pull
    ```
+   Frontend di `personal/` tidak tersentuh oleh `git pull` ini.
 
 ## Uji keamanan sederhana
 
