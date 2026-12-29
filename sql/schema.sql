@@ -76,11 +76,18 @@ BEGIN
   END IF;
 END $$;
 
+CREATE TABLE IF NOT EXISTS php_sessions (
+  id VARCHAR(128) PRIMARY KEY,
+  data TEXT NOT NULL,
+  last_activity INT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_pertanyaan_urut ON pertanyaan (upvote DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_pertanyaan_site_urut ON pertanyaan (site_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_pertanyaan_site_populer ON pertanyaan (site_id, upvote DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_jawaban_pertanyaan ON jawaban (pertanyaan_id);
 CREATE INDEX IF NOT EXISTS idx_jawaban_site_pertanyaan ON jawaban (site_id, pertanyaan_id);
+CREATE INDEX IF NOT EXISTS idx_php_sessions_last_activity ON php_sessions (last_activity);
 
 GRANT USAGE ON SCHEMA public TO app_local;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_local;

@@ -1,9 +1,38 @@
 <?php
+require_once __DIR__ . '/session.php';
+
 function qna_ensure_session(): void
 {
-    if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
-        session_start();
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        return;
     }
+    if (headers_sent()) {
+        return;
+    }
+
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+    ini_set('session.use_strict_mode', '1');
+    ini_set('session.lazy_write', '0');
+
+    $pdo = null;
+    try {
+        $pdo = db();
+        // Only use the shared handler when the table has been created.
+        $pdo->query('SELECT 1 FROM php_sessions LIMIT 0');
+    } catch (Throwable $e) {
+        $pdo = null;
+    }
+
+    if ($pdo instanceof PDO) {
+        session_set_save_handler(new QnaDbSessionHandler($pdo), true);
+    }
+
+    session_start();
 }
 
 function qna_e($value): string

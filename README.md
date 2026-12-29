@@ -193,10 +193,13 @@ Buat `personal/qna.php`, `personal/qna-tanya.php`, dan `personal/qna-jawab.php` 
 | `anggota` | `route_id` (PK), `nim`, `nama` |
 | `pertanyaan` | `id`, `site_id` (FK pemilik ruang Q&A), `route_id` (FK server penerima), `nama`, `email` (opsional, privat), `topik`, `isi`, `upvote`, `disembunyikan`, `created_at` |
 | `jawaban` | `id`, `pertanyaan_id` (FK), `site_id` (FK pemilik ruang Q&A), `route_id` (FK server pengirim), `isi`, `created_at` |
+| `php_sessions` | `id` (PK), `data` (berseri base64), `last_activity` — sesi PHP bersama untuk semua server di balik load balancer |
 
 `site_id` pada `pertanyaan` menentukan personal page yang memiliki ruang Q&A. Nilainya berasal dari `MEMBER_ROUTE` di `identity.php`. `route_id` tetap mencatat server/anggota yang menerima data, sesuai konsep route pada tugas. Saat skema dijalankan ulang, baris lama yang belum memiliki `site_id` otomatis diisi dari `route_id`.
 
 Skema lengkap ada di `sql/schema.sql`.
+
+Saat skema dijalankan ulang setelah update, tabel `php_sessions` ikut dibuat. Semua server yang berada di balik load balancer memakai tabel ini untuk menyimpan sesi PHP (token CSRF, daftar upvote, Mode Pemilik), sehingga sesi tetap utuh walau request mendarat di server berbeda. Jika tabel belum ada, aplikasi otomatis memakai sesi file lokal sebagai fallback.
 
 ## Keamanan
 
